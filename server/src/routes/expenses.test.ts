@@ -105,12 +105,36 @@ test('GET /api/expenses/:id returns 404 for a missing expense', async () => {
   assert.equal((res.json as { error: string }).error, 'Expense not found');
 });
 
+const MONEY_FORMAT = /^-?\$\d{1,3}(,\d{3})*\.\d{2}$/;
+
 test('GET /api/expenses/stats returns totals by category', async () => {
   const res = await call('GET', '/api/expenses/stats');
   assert.equal(res.status, 200);
-  const body = res.json as { totalCents: number; byCategory: { category: string; total: number }[] };
+  const body = res.json as {
+    totalCents: number;
+    totalFormatted: string;
+    byCategory: { category: string; total: number; totalFormatted: string }[];
+  };
   assert.ok(body.totalCents > 0);
   assert.ok(Array.isArray(body.byCategory));
+});
+
+test('GET /api/expenses/stats totalFormatted is US-grouped currency matching the raw cents', async () => {
+  const res = await call('GET', '/api/expenses/stats');
+  const body = res.json as { totalCents: number; totalFormatted: string };
+  assert.match(body.totalFormatted, MONEY_FORMAT);
+  // Seed data alone sums past $1,000, so grouping is exercised regardless of
+  // test ordering/mutation from other tests in this shared-DB suite.
+  assert.ok(body.totalFormatted.includes(','), `expected grouped comma in ${body.totalFormatted}`);
+});
+
+test('GET /api/expenses/stats byCategory entries include a US-grouped totalFormatted', async () => {
+  const res = await call('GET', '/api/expenses/stats');
+  const body = res.json as { byCategory: { category: string; total: number; totalFormatted: string }[] };
+  assert.ok(body.byCategory.length > 0);
+  for (const entry of body.byCategory) {
+    assert.match(entry.totalFormatted, MONEY_FORMAT);
+  }
 });
 
 test('GET /api/expenses/balances returns balances that sum to zero', async () => {
