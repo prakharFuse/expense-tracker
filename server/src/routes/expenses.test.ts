@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import expensesRouter from './expenses.js';
+import { formatMoney } from '../lib/money.js';
 
 // Isolated throwaway DB — set before the first getDb() call (handlers call
 // getDb() lazily, so setting it here, before any request, is enough).
@@ -113,6 +114,21 @@ test('GET /api/expenses/stats returns totals by category', async () => {
   assert.ok(Array.isArray(body.byCategory));
 });
 
+test('GET /api/expenses/stats formats totals with thousands separators', async () => {
+  const res = await call('GET', '/api/expenses/stats');
+  assert.equal(res.status, 200);
+  const body = res.json as {
+    totalCents: number;
+    totalFormatted: string;
+    byCategory: { category: string; total: number; totalFormatted: string }[];
+  };
+  assert.equal(body.totalFormatted, formatMoney(body.totalCents));
+  assert.ok(body.byCategory.length > 0, 'seed data produces at least one category');
+  for (const category of body.byCategory) {
+    assert.equal(category.totalFormatted, formatMoney(category.total));
+  }
+});
+
 test('GET /api/expenses/balances returns balances that sum to zero', async () => {
   const res = await call('GET', '/api/expenses/balances');
   assert.equal(res.status, 200);
@@ -129,5 +145,25 @@ test('GET /api/expenses/export returns CSV with a header row', async () => {
   const res = await call('GET', '/api/expenses/export');
   assert.equal(res.status, 200);
   assert.ok(typeof res.json === 'string');
-  assert.ok((res.json as string).startsWith('id,description,amount_cents'));
+  const [header] = (res.json as string).split('\n');
+  assert.equal(header, 'id,description,amount_cents,amount,paid_by,participants,category,spent_on');
+});
+
+test('GET /api/expenses/export formats a large amount with thousands separators', async () => {
+  const created = await call('POST', '/api/expenses', {
+    description: 'Big purchase',
+    amount_cents: 123456789,
+    paid_by: 'alice',
+    participants: ['alice', 'bob'],
+    category: 'Misc',
+    spent_on: '2024-06-03',
+  });
+  assert.equal(created.status, 201);
+  const { id } = created.json as { id: number };
+
+  const res = await call('GET', '/api/expenses/export');
+  assert.equal(res.status, 200);
+  const csv = res.json as string;
+  const row = csv.split('\n').find((line) => line.startsWith(`${id},`));
+  assert.equal(row, `${id},Big purchase,123456789,"$1,234,567.89",alice,"alice,bob",Misc,2024-06-03`);
 });
