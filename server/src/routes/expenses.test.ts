@@ -108,9 +108,24 @@ test('GET /api/expenses/:id returns 404 for a missing expense', async () => {
 test('GET /api/expenses/stats returns totals by category', async () => {
   const res = await call('GET', '/api/expenses/stats');
   assert.equal(res.status, 200);
-  const body = res.json as { totalCents: number; byCategory: { category: string; total: number }[] };
+  const body = res.json as {
+    totalCents: number;
+    totalFormatted: string;
+    byCategory: { category: string; total: number; totalFormatted: string }[];
+  };
   assert.ok(body.totalCents > 0);
   assert.ok(Array.isArray(body.byCategory));
+
+  // The seed data plus the earlier POST test already exceed $1,000, so the
+  // grouped total is pinned to contain a comma without hardcoding the exact
+  // amount, which would break if tests run in a different order.
+  const currencyPattern = /^-?\$[\d,]+\.\d{2}$/;
+  assert.match(body.totalFormatted, currencyPattern);
+  assert.ok(body.totalFormatted.includes(','), 'seed total exceeds $1,000 so grouping should be visible');
+
+  for (const row of body.byCategory) {
+    assert.match(row.totalFormatted, currencyPattern);
+  }
 });
 
 test('GET /api/expenses/balances returns balances that sum to zero', async () => {
