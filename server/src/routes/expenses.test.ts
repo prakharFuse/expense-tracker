@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import expensesRouter from './expenses.js';
+import { formatMoney } from '../lib/money.js';
 
 // Isolated throwaway DB — set before the first getDb() call (handlers call
 // getDb() lazily, so setting it here, before any request, is enough).
@@ -105,12 +106,60 @@ test('GET /api/expenses/:id returns 404 for a missing expense', async () => {
   assert.equal((res.json as { error: string }).error, 'Expense not found');
 });
 
-test('GET /api/expenses/stats returns totals by category', async () => {
+test('GET /api/expenses/stats returns totals by category with formatted amounts', async () => {
   const res = await call('GET', '/api/expenses/stats');
   assert.equal(res.status, 200);
-  const body = res.json as { totalCents: number; byCategory: { category: string; total: number }[] };
+  const body = res.json as {
+    totalCents: number;
+    totalFormatted: string;
+    byCategory: { category: string; total: number; totalFormatted: string }[];
+  };
   assert.ok(body.totalCents > 0);
-  assert.ok(Array.isArray(body.byCategory));
+  assert.equal(body.totalFormatted, formatMoney(body.totalCents));
+  assert.ok(body.byCategory.length > 0);
+  for (const entry of body.byCategory) {
+    assert.equal(entry.totalFormatted, formatMoney(entry.total));
+  }
+});
+
+test('GET /api/expenses/stats surfaces grouped comma formatting for large amounts', async () => {
+  const category = 'Regression Grouping Check';
+  const before = await call('GET', '/api/expenses/stats');
+  const beforeBody = before.json as {
+    totalCents: number;
+    byCategory: { category: string; total: number }[];
+  };
+  const priorCategoryTotal = beforeBody.byCategory.find((c) => c.category === category)?.total ?? 0;
+
+  const created = await call('POST', '/api/expenses', {
+    description: 'New office lease',
+    amount_cents: 123456789,
+    paid_by: 'alice',
+    participants: ['alice', 'bob'],
+    category,
+    spent_on: '2024-06-15',
+  });
+  assert.equal(created.status, 201);
+
+  const res = await call('GET', '/api/expenses/stats');
+  assert.equal(res.status, 200);
+  const body = res.json as {
+    totalCents: number;
+    totalFormatted: string;
+    byCategory: { category: string; total: number; totalFormatted: string }[];
+  };
+  const expectedTotalCents = beforeBody.totalCents + 123456789;
+  assert.equal(body.totalCents, expectedTotalCents);
+  assert.equal(body.totalFormatted, formatMoney(expectedTotalCents));
+
+  const expectedCategoryTotal = priorCategoryTotal + 123456789;
+  const entry = body.byCategory.find((c) => c.category === category);
+  assert.deepEqual(entry, {
+    category,
+    total: expectedCategoryTotal,
+    totalFormatted: formatMoney(expectedCategoryTotal),
+  });
+  assert.ok(entry?.totalFormatted.includes(','), 'expected grouped comma formatting for a large amount');
 });
 
 test('GET /api/expenses/balances returns balances that sum to zero', async () => {
